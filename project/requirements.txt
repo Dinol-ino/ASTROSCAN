@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+astropy
+opencv-python
+reportlab
+openai

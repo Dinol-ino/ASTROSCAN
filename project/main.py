@@ -1,11 +1,21 @@
-# main.py
-import os, json, uuid, shutil
+import os
+import uuid
+import shutil
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import List
+
+from pipeline import run_pipeline
+from cnn_inference import load_model, predict_patch
+from pinn_inference import run_pinn
+from authenticity import run_authenticity_check
+from explain import run_explanation
+from export import export_csv, export_pdf
+from astropy.io import fits
+import numpy as np
 
 app = FastAPI(title="AstroScan API", version="1.0")
 
@@ -16,10 +26,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-UPLOAD_DIR = Path("uploads")
+UPLOAD_DIR  = Path("uploads")
+EXPORT_DIR  = Path("exports")
 UPLOAD_DIR.mkdir(exist_ok=True)
+EXPORT_DIR.mkdir(exist_ok=True)
 
-# ── Request/Response models ───────────────────────────────────────────────
+# Load CNN model once at startup
+cnn_model, cnn_device = load_model("models/astrocnn_v2.pth")
+# In-memory session store
+sessions = {}
+
+# ── Request models ────────────────────────────────────────────────────────
 class AuthenticityRequest(BaseModel):
     file_path: str
 
@@ -38,9 +55,9 @@ async def upload(files: List[UploadFile] = File(...)):
     if len(files) < 3:
         raise HTTPException(400, "Minimum 3 frames required")
 
-    session_id = str(uuid.uuid4())[:8]
+    session_id  = str(uuid.uuid4())[:8]
     session_dir = UPLOAD_DIR / session_id
-    session_dir.mkdir()
+    session_dir.mkdir(exist_ok = True)
 
     saved = []
     for f in files:
@@ -52,11 +69,13 @@ async def upload(files: List[UploadFile] = File(...)):
             shutil.copyfileobj(f.file, out)
         saved.append(str(dest))
 
+    sessions[session_id] = {"file_paths": saved}
+
     return {
-        "session_id" : session_id,
-        "file_paths" : saved,
-        "file_count" : len(saved),
-        "message"    : "Upload successful"
+        "session_id": session_id,
+        "file_paths": saved,
+        "file_count": len(saved),
+        "message"   : "Upload successful"
     }
 
 # ── POST /authenticity ────────────────────────────────────────────────────
@@ -64,14 +83,9 @@ async def upload(files: List[UploadFile] = File(...)):
 async def authenticity(req: AuthenticityRequest):
     if not Path(req.file_path).exists():
         raise HTTPException(404, "File not found")
-    # Stub — real logic in Step 16
-    return {
-        "file_path"  : req.file_path,
-        "is_valid"   : True,
-        "verdict"    : "Authentic",
-        "confidence" : 0.95,
-        "reason"     : None
-    }
+
+    result = run_authenticity_check(req.file_path)
+    return result
 
 # ── POST /detect ──────────────────────────────────────────────────────────
 @app.post("/detect")
@@ -81,12 +95,28 @@ async def detect(req: DetectRequest):
     for fp in req.file_paths:
         if not Path(fp).exists():
             raise HTTPException(404, f"File not found: {fp}")
-    # Stub — real logic in Step 17
+
+    # Run DIP pipeline
+    candidates = run_pipeline(req.file_paths)
+
+    # Run CNN on each candidate using middle frame
+    mid_frame_path = req.file_paths[len(req.file_paths) // 2]
+    try:
+        frame_data = fits.getdata(mid_frame_path).astype(np.float32)
+    except Exception:
+        import cv2
+        frame_data = cv2.imread(mid_frame_path, cv2.IMREAD_GRAYSCALE).astype(np.float32)
+
+    enriched = []
+    for c in candidates:
+        label, confidence = predict_patch(
+            frame_data, c["mean_x"], c["mean_y"], cnn_model, cnn_device)
+        enriched.append({**c, "label": label, "confidence": confidence})
+
     return {
         "file_paths"  : req.file_paths,
-        "candidates"  : [],
-        "n_candidates": 0,
-        "message"     : "Detection stub — pipeline not yet wired"
+        "candidates"  : enriched,
+        "n_candidates": len(enriched)
     }
 
 # ── POST /trajectory ──────────────────────────────────────────────────────
@@ -94,37 +124,46 @@ async def detect(req: DetectRequest):
 async def trajectory(req: TrajectoryRequest):
     if not req.detections:
         raise HTTPException(400, "No detections provided")
-    # Stub — real logic in Step 18
-    return {
-        "detections"      : req.detections,
-        "trajectory"      : [],
-        "velocity_arcsec" : None,
-        "orbital_family"  : None,
-        "message"         : "Trajectory stub — PINN not yet wired"
-    }
+
+    # Expect each detection to have t_sec, ra_deg, dec_deg
+    try:
+        ts   = [d["t_sec"]  for d in req.detections]
+        ras  = [d["ra_deg"] for d in req.detections]
+        decs = [d["dec_deg"] for d in req.detections]
+    except KeyError as e:
+        raise HTTPException(400, f"Missing field in detection: {e}")
+
+    result = run_pinn(ts, ras, decs)
+    return result
 
 # ── POST /explain ─────────────────────────────────────────────────────────
 @app.post("/explain")
 async def explain(req: ExplainRequest):
-    # Stub — Claude API wired in Step 19
-    return {
-        "explanation": "AI explanation stub — Claude API not yet wired",
-        "result"     : req.result
-    }
-
-# ── GET /export/pdf ───────────────────────────────────────────────────────
-@app.get("/export/pdf")
-async def export_pdf():
-    # Stub — Step 20
-    raise HTTPException(501, "PDF export not yet implemented")
+    try:
+        explanation = run_explanation(req.result)
+    except Exception as e:
+        raise HTTPException(500, f"LLM API error: {str(e)}")
+    return {"explanation": explanation}
 
 # ── GET /export/csv ───────────────────────────────────────────────────────
 @app.get("/export/csv")
-async def export_csv():
-    # Stub — Step 20
-    raise HTTPException(501, "CSV export not yet implemented")
+async def get_csv(session_id: str):
+    out_path = str(EXPORT_DIR / f"{session_id}_results.csv")
+    session  = sessions.get(session_id, {})
+    export_csv(session, out_path)
+    return FileResponse(out_path, media_type="text/csv",
+                        filename="astroscan_results.csv")
 
-# ── Health check ──────────────────────────────────────────────────────────
+# ── GET /export/pdf ───────────────────────────────────────────────────────
+@app.get("/export/pdf")
+async def get_pdf(session_id: str):
+    out_path = str(EXPORT_DIR / f"{session_id}_report.pdf")
+    session  = sessions.get(session_id, {})
+    export_pdf(session, out_path)
+    return FileResponse(out_path, media_type="application/pdf",
+                        filename="astroscan_report.pdf")
+
+# ── GET /health ───────────────────────────────────────────────────────────
 @app.get("/health")
 async def health():
-    return {"status": "ok", "version": "1.0"}
+    return {"status": "ok", "version": "1.0", "cnn": "loaded"}

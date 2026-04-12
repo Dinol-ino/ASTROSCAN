@@ -1,0 +1,22 @@
+# =========================
+# Your specific files/folders
+# =========================
+
+# Virtual env & cache
+venv/
+__pycache__/
+
+# Your documents (exact names / patterns)
+*Empathy_Map_PBL.docx.pptx
+*AstroScan_Documentation*.docx
+*DIP_Phase_report*.pptx
+*g10*.pptx
+
+# If you meant folders or variants
+*empathy*
+*astro*documentation*
+*dip*phase*
+*g10*
+
+# Just in case duplicates like (1)
+*(1).*

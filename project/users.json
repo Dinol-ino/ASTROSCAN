@@ -1,0 +1,12 @@
+{
+  "josh@astroscan.io": {
+    "name": "Josh Anderson",
+    "email": "josh@astroscan.io",
+    "password_hash": "$2b$12$GZAGvEYFeM5OAbsr6tHr7.gnJA98LlA9CmLOw80/3wMWRaAEXUkey"
+  },
+  "test@gmail.com": {
+    "name": "josh",
+    "email": "test@gmail.com",
+    "password_hash": "$2b$12$H9v.cKirGauo31bvO6Rm9eTys80WX1UQvm8nZ.ddd9x93pv/Fx6pO"
+  }
+}

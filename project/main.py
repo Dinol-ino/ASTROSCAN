@@ -1,12 +1,14 @@
 import os
 import uuid
+import json
 import shutil
 from pathlib import Path
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
-from typing import List
+from pydantic import BaseModel, EmailStr
+from typing import List, Optional
+import bcrypt
 
 from pipeline import run_pipeline
 from cnn_inference import load_model, predict_patch
@@ -36,7 +38,29 @@ cnn_model, cnn_device = load_model("models/astrocnn_v2.pth")
 # In-memory session store
 sessions = {}
 
+# ── User store (JSON file) ────────────────────────────────────────────────
+USERS_FILE = Path("users.json")
+
+def _load_users():
+    if USERS_FILE.exists():
+        with open(USERS_FILE, "r") as f:
+            return json.load(f)
+    return {}
+
+def _save_users(users):
+    with open(USERS_FILE, "w") as f:
+        json.dump(users, f, indent=2)
+
 # ── Request models ────────────────────────────────────────────────────────
+class RegisterRequest(BaseModel):
+    name: str
+    email: str
+    password: str
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
 class AuthenticityRequest(BaseModel):
     file_path: str
 
@@ -48,6 +72,56 @@ class TrajectoryRequest(BaseModel):
 
 class ExplainRequest(BaseModel):
     result: dict
+
+# ── POST /register ────────────────────────────────────────────────────────
+@app.post("/register")
+async def register(req: RegisterRequest):
+    if not req.name or len(req.name.strip()) < 2:
+        raise HTTPException(400, "Name must be at least 2 characters")
+    if not req.email or "@" not in req.email:
+        raise HTTPException(400, "Invalid email address")
+    if not req.password or len(req.password) < 6:
+        raise HTTPException(400, "Password must be at least 6 characters")
+
+    users = _load_users()
+    email_lower = req.email.lower().strip()
+
+    if email_lower in users:
+        raise HTTPException(409, "An account with this email already exists")
+
+    hashed = bcrypt.hashpw(req.password.encode("utf-8"), bcrypt.gensalt())
+    users[email_lower] = {
+        "name": req.name.strip(),
+        "email": email_lower,
+        "password_hash": hashed.decode("utf-8"),
+    }
+    _save_users(users)
+
+    return {
+        "message": "Account created successfully",
+        "user": {"name": req.name.strip(), "email": email_lower},
+    }
+
+# ── POST /login ───────────────────────────────────────────────────────────
+@app.post("/login")
+async def login(req: LoginRequest):
+    if not req.email or not req.password:
+        raise HTTPException(400, "Email and password are required")
+
+    users = _load_users()
+    email_lower = req.email.lower().strip()
+
+    user = users.get(email_lower)
+    if not user:
+        raise HTTPException(401, "Invalid email or password")
+
+    if not bcrypt.checkpw(req.password.encode("utf-8"), user["password_hash"].encode("utf-8")):
+        raise HTTPException(401, "Invalid email or password")
+
+    return {
+        "message": "Login successful",
+        "user": {"name": user["name"], "email": user["email"]},
+    }
 
 # ── POST /upload ──────────────────────────────────────────────────────────
 @app.post("/upload")

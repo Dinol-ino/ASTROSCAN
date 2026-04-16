@@ -10,6 +10,16 @@ export async function checkHealth() {
   return data;
 }
 
+export async function registerUser(name, email, password) {
+  const { data } = await API.post('/register', { name, email, password }, { timeout: 10000 });
+  return data;
+}
+
+export async function loginUser(email, password) {
+  const { data } = await API.post('/login', { email, password }, { timeout: 10000 });
+  return data;
+}
+
 export async function uploadFiles(files) {
   const form = new FormData();
   files.forEach((f) => form.append('files', f));

@@ -1,22 +1,33 @@
-# =========================
-# Your specific files/folders
-# =========================
+# Env
+.env
 
-# Virtual env & cache
-venv/
+# Python
 __pycache__/
+*.pyc
+venv/
 
-# Your documents (exact names / patterns)
-*Empathy_Map_PBL.docx.pptx
-*AstroScan_Documentation*.docx
-*DIP_Phase_report*.pptx
-*g10*.pptx
+# Data / runtime outputs
+exports/
+uploads/
+test_data/
+tmp_auth_check/
+try/
+models/
 
-# If you meant folders or variants
-*empathy*
-*astro*documentation*
-*dip*phase*
-*g10*
+# ML files
+*.csv
+*.fits
 
-# Just in case duplicates like (1)
-*(1).*
+# Frontend cache
+node_modules/
+.vite/
+.vite-cache/
+**/.vite-cache/
+
+# Duplicate frontend
+project/frontend/
+
+# Docs
+*.pptx
+*.docx
+*.pdf
